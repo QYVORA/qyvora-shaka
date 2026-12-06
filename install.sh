@@ -984,7 +984,7 @@ cleanup() {
 }
 
 fetch() {
-    local url="$1" out="$2"
+    local url="$1" out="$2" show_progress="${3:-0}"
     case "$url" in
         https://github.com/*|https://api.github.com/*|https://raw.githubusercontent.com/*|https://*.githubusercontent.com/*|https://codeload.github.com/*|https://objects.githubusercontent.com/*)
             : ;;
@@ -999,11 +999,23 @@ fetch() {
         # --tlsv1.2             minimum TLS
         # --location            follow GitHub's own redirect to object storage
         # --proto-redir =https  never downgrade the redirect target
-        curl -fsSL --proto '=https' --tlsv1.2 --proto-redir '=https' \
-             --connect-timeout 15 --max-time 300 --retry 2 --retry-delay 1 \
-             -o "$out" "$url"
+        local -a curl_opts=(-fsSL --proto '=https' --tlsv1.2 --proto-redir '=https'
+            --connect-timeout 15 --max-time 300 --retry 2 --retry-delay 1)
+        if [ "$show_progress" = "1" ] && [ -t 2 ]; then
+            curl_opts=(--fail --location --show-error --progress-bar
+                --proto '=https' --tlsv1.2 --proto-redir '=https'
+                --connect-timeout 15 --max-time 300 --retry 2 --retry-delay 1)
+        fi
+        curl "${curl_opts[@]}" -o "$out" "$url"
     elif command -v wget >/dev/null 2>&1; then
-        wget --quiet --https-only --timeout=30 --tries=2 -O "$out" "$url"
+        local -a wget_opts=(--https-only --timeout=30 --tries=2)
+        if [ "$show_progress" = "1" ] && [ -t 2 ] \
+            && wget --help 2>&1 | grep -q -- '--show-progress'; then
+            wget_opts+=(--show-progress)
+        else
+            wget_opts+=(--quiet)
+        fi
+        wget "${wget_opts[@]}" -O "$out" "$url"
     else
         need_cmd curl || need_cmd wget || return 1
         return 1
@@ -1151,7 +1163,7 @@ build_from_source() {
     esac
 
     info "Downloading source for tag ${tag}..."
-    if ! fetch "https://codeload.github.com/${QYVORA_REPO}/tar.gz/refs/tags/${tag}" "$WORK_DIR/src.tar.gz" 2>/dev/null; then
+    if ! fetch "https://codeload.github.com/${QYVORA_REPO}/tar.gz/refs/tags/${tag}" "$WORK_DIR/src.tar.gz" 1; then
         err "Could not download the source tarball for tag ${tag}."
         return 1
     fi
@@ -1410,7 +1422,7 @@ do_install() {
 
     if [ "$QYVORA_WANT_PREBUILT" = "1" ]; then
         info "Downloading ${QYVORA_ARTIFACT}..."
-        if ! fetch "${QYVORA_BASE_URL}/${QYVORA_ARTIFACT}" "$WORK_DIR/${QYVORA_ARTIFACT}"; then
+        if ! fetch "${QYVORA_BASE_URL}/${QYVORA_ARTIFACT}" "$WORK_DIR/${QYVORA_ARTIFACT}" 1; then
             # A missing prebuilt is a release defect, not a fallback cue: the
             # release for this tag is supposed to contain every target. Fail
             # loudly so the gap is visible, and point at the source path.

@@ -131,12 +131,54 @@ function Invoke-Download {
         Write-Err "Refusing to download from a non-HTTPS origin: $Uri"
         return $false
     }
+    $leaf = Split-Path -Leaf $OutFile
+    $client = $null
     try {
-        Invoke-WebRequest -Uri $Uri -OutFile $OutFile -UseBasicParsing -MaximumRedirection 5
+        Write-Host "Downloading $leaf..."
+        if ($PSVersionTable.PSVersion.Major -ge 6) {
+            # Stream the response so the user gets a real progress bar instead
+            # of a silent pause on large release artifacts.
+            Add-Type -AssemblyName System.Net.Http
+            $client = [System.Net.Http.HttpClient]::new()
+            $client.Timeout = [TimeSpan]::FromMinutes(5)
+            $response = $client.GetAsync($Uri, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead).GetAwaiter().GetResult()
+            $response.EnsureSuccessStatusCode() | Out-Null
+            $total = $response.Content.Headers.ContentLength
+            $stream = $response.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
+            $file = [System.IO.File]::Create($OutFile)
+            try {
+                $buffer = New-Object byte[] 81920
+                $done = 0
+                $lastPct = -1
+                while (($read = $stream.Read($buffer, 0, $buffer.Length)) -gt 0) {
+                    $file.Write($buffer, 0, $read)
+                    $done += $read
+                    if ($total -gt 0) {
+                        $pct = [int](100 * $done / $total)
+                        if ($pct -ne $lastPct) {
+                            $status = '{0:N1} / {1:N1} MB' -f ($done / 1MB), ($total / 1MB)
+                            Write-Progress -Activity "Downloading $leaf" -Status $status -PercentComplete $pct
+                            $lastPct = $pct
+                        }
+                    }
+                }
+            } finally {
+                $file.Dispose()
+                $stream.Dispose()
+                $response.Dispose()
+            }
+            Write-Progress -Activity "Downloading $leaf" -Completed
+        } else {
+            $ProgressPreference = 'Continue'
+            Invoke-WebRequest -Uri $Uri -OutFile $OutFile -UseBasicParsing -MaximumRedirection 5
+        }
         return $true
     } catch {
+        Write-Progress -Activity "Downloading $leaf" -Completed
         Write-Err "Download failed: $($_.Exception.Message)"
         return $false
+    } finally {
+        if ($client) { $client.Dispose() }
     }
 }
 

@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/shaka.png" alt="SHAKA" width="240">
+</p>
+
 # SHAKA — Authorized Active Directory / Windows Security Assessment Framework
 
 **Authorized Microsoft Active Directory / Windows security assessment**

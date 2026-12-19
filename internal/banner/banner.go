@@ -14,9 +14,10 @@ package banner
 
 import (
 	"os"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
-	"github.com/QYVORA/qyvora-tui"
 	"github.com/muesli/termenv"
 )
 
@@ -73,22 +74,87 @@ func Render() string {
 // ArtLines returns the banner as rows with the common leading column and the
 // blank rows removed, so every tool's mark starts at the same place.
 func ArtLines() []string {
-	return tui.RenderCLIArt(strings.Split(Art, "\n"), -1, Name, Tagline)
+	return renderCLIArt(strings.Split(Art, "\n"), -1, Name, Tagline)
 }
 
 // RenderCLI returns the rows to draw at the start of a scan: the canonical art
 // when it fits the attached terminal, and the shared thin banner when it does
 // not, so the brand never wraps or distorts at any terminal width.
 func RenderCLI() []string {
-	return tui.RenderCLIArt(strings.Split(Art, "\n"), tui.TerminalWidth(), Name, Tagline)
+	return renderCLIArt(strings.Split(Art, "\n"), terminalWidth(), Name, Tagline)
 }
 
-// Print writes Render to stdout. It is suppressed while the shared TUI is
-// executing the tool, where the console's header band already carries the
-// identity and printing again would duplicate it.
+// Print writes Render to stdout.
 func Print() {
-	if tui.InTUISession() {
-		return
-	}
 	_, _ = os.Stdout.WriteString(Render())
+}
+
+func renderCLIArt(art []string, width int, name, tagline string) []string {
+	var rows []string
+	minLead := -1
+	for _, l := range art {
+		if strings.TrimSpace(l) == "" {
+			continue
+		}
+		l = strings.TrimRight(l, " ")
+		lead := 0
+		for _, r := range l {
+			if r != ' ' {
+				break
+			}
+			lead++
+		}
+		if minLead < 0 || lead < minLead {
+			minLead = lead
+		}
+		rows = append(rows, l)
+	}
+	if minLead > 0 {
+		for i := range rows {
+			if len(rows[i]) >= minLead {
+				rows[i] = rows[i][minLead:]
+			}
+		}
+	}
+	if width <= 0 {
+		return rows
+	}
+	maxW := 0
+	for _, l := range rows {
+		if n := utf8.RuneCountInString(l); n > maxW {
+			maxW = n
+		}
+	}
+	if maxW <= width {
+		return rows
+	}
+	return []string{fitThinBanner(name, tagline, width)}
+}
+
+func fitThinBanner(name, tagline string, width int) string {
+	name = strings.ToUpper(strings.TrimSpace(name))
+	if name == "" {
+		name = "QYVORA"
+	}
+	thin := "── " + name + " ──"
+	candidates := []string{thin}
+	if t := strings.TrimSpace(tagline); t != "" {
+		candidates = []string{thin + " " + t, thin}
+	}
+	candidates = append(candidates, name)
+	for _, c := range candidates {
+		if utf8.RuneCountInString(c) <= width {
+			return c
+		}
+	}
+	return name
+}
+
+func terminalWidth() int {
+	if raw := strings.TrimSpace(os.Getenv("COLUMNS")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			return n
+		}
+	}
+	return -1
 }
